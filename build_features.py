@@ -50,23 +50,40 @@ def cell_code(col, row):
     return f"{LETTERS[col // 100 - 7]}{LETTERS[row // 100 - 13]}{col % 100:02d}{row % 100:02d}"
 
 
+def find_grid_files(names, prefixes):
+    """필요한 지역의 인구·종사자 CSV를 ZIP 안에서 찾는다. 하나라도 없으면 중단한다.
+
+    빠진 파일을 그냥 넘기면 그 지역의 인구와 종사자 수가 0으로 들어가기 때문이다.
+    """
+    found, missing = {}, []
+    for kind in ["인구", "종사자"]:
+        for p in prefixes:
+            filename = f"2024년_{kind}_{p}_1K.csv"
+            match = next((n for n in names if n.rsplit("/", 1)[-1] == filename), None)
+            if match is None:
+                missing.append(filename)
+            else:
+                found[kind, p] = match
+    if missing:
+        raise FileNotFoundError(f"{GRID_FILE}에 필요한 파일이 없습니다: {', '.join(missing)}")
+    return found
+
+
 def read_grid(codes):
     """필요한 격자의 통계를 항목별 열로 읽는다."""
     prefixes = sorted({c[:2] for c in codes})
     grid = pd.DataFrame(index=sorted(codes))
     with zipfile.ZipFile(GRID_FILE) as z:
-        tables = {}
-        for kind in ["인구", "종사자"]:
-            parts = []
-            for p in prefixes:
-                name = next((n for n in z.namelist() if n.endswith(f"2024년_{kind}_{p}_1K.csv")), None)
-                if name:
-                    parts.append(pd.read_csv(io.BytesIO(z.read(name)), encoding="cp949"))
-            tables[kind] = pd.concat(parts)
+        files = find_grid_files(z.namelist(), prefixes)
+        tables = {
+            kind: pd.concat([pd.read_csv(io.BytesIO(z.read(files[kind, p])), encoding="cp949") for p in prefixes])
+            for kind in ["인구", "종사자"]
+        }
     for col, (kind, items) in GRID_ITEMS.items():
         t = tables[kind]
         grid[col] = t[t["통계항목"].isin(items)].groupby("격자코드")["통계값"].sum()
-    return grid.fillna(0)   # 통계가 없는 격자는 사람이 살거나 일하지 않는 곳
+    # 필요한 파일이 모두 있는 것을 확인했으므로, 값이 없는 격자는 사람이 살거나 일하지 않는 곳으로 본다
+    return grid.fillna(0)
 
 
 def main():
