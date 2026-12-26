@@ -37,14 +37,13 @@ def locate(group):
                           "위치정류장수": len(points), "위치수준": level})
 
     # 단축번호가 64로 시작하는 곳은 대부분 김해 등 시 외곽이라, 이름이 겹치면 나머지를 우선한다
-    for points in [group, group[~group["모바일단축번호"].fillna("").str.startswith("64")]]:
-        if points.empty:
-            continue
+    inner = group[~group["모바일단축번호"].fillna("").str.startswith("64")]
+    for points in [group] if inner.empty else [group, inner]:
         dist = distance_m(points["위도"], points["경도"], points["위도"].median(), points["경도"].median())
         if (dist <= MAX_SPREAD).all():
             return result(points, "확실")
-    close = points[dist <= MAX_SPREAD] if len(points) else points
-    if len(points) and len(close) / len(points) >= MIN_CLUSTER:
+    close = points[dist <= MAX_SPREAD]
+    if len(close) / len(points) >= MIN_CLUSTER:
         return result(close, "추정")
     return pd.Series({"위도": np.nan, "경도": np.nan, "위치정류장수": len(group), "위치수준": "여러 장소"})
 
@@ -53,6 +52,24 @@ def main():
     boarding = pd.read_excel(BOARDING_FILE, sheet_name=0)
     boarding.columns = ["정류장코드", "정류장명", "비환승", "환승"]
     boarding["key"] = boarding["정류장명"].map(normalize)
+
+    mapping = pd.read_csv(MAPPING_FILE, encoding="utf-8-sig")
+    mapping["key"] = mapping["탑승데이터_정류장명"].map(normalize)
+    unknown = set(mapping["key"]) - set(boarding["key"])
+    assert not unknown, f"탑승 데이터에 없는 이름: {unknown}"
+    linked = mapping.dropna(subset=["위치파일_정류장명"]).set_index("key")
+    linked["위치key"] = linked["위치파일_정류장명"].map(normalize)
+
+    # 대응표에서 확실한 것은 같은 장소로 보고 합친다 (예: 마산대학종점 + 마산대학교종점).
+    # 추정은 틀릴 수 있으므로 합치지 않고 위치만 가져온다.
+    sure = linked.loc[linked["연결수준"] == "확실", "위치key"]
+    guess = linked.loc[linked["연결수준"] == "추정", "위치key"]
+    boarding["key"] = boarding["key"].map(sure).fillna(boarding["key"])
+
+    # 합쳐진 곳은 탑승이 가장 많은 이름을 대표 이름으로 쓴다
+    boarding["합"] = boarding["비환승"] + boarding["환승"]
+    boarding["이름합"] = boarding.groupby("정류장명")["합"].transform("sum")
+    boarding = boarding.sort_values(["이름합", "정류장코드"], ascending=[False, True])
     stops = boarding.groupby("key").agg(
         정류장명=("정류장명", "first"), 코드수=("정류장코드", "size"),
         비환승=("비환승", "sum"), 환승=("환승", "sum"))
@@ -64,22 +81,16 @@ def main():
     location["key"] = location["정류장명"].map(normalize)
     place = location.groupby("key")[["위도", "경도", "모바일단축번호"]].apply(locate)
 
-    mapping = pd.read_csv(MAPPING_FILE, encoding="utf-8-sig")
-    mapping["key"] = mapping["탑승데이터_정류장명"].map(normalize)
-    unknown = set(mapping["key"]) - set(stops.index)
-    assert not unknown, f"탑승 데이터에 없는 이름: {unknown}"
-    linked = mapping.dropna(subset=["위치파일_정류장명"]).set_index("key")
-    linked_key = linked["위치파일_정류장명"].map(normalize)
-    assert linked_key.isin(place.index).all(), "위치 파일에 없는 이름이 대응표에 있음"
+    assert linked["위치key"].isin(place.index).all(), "위치 파일에 없는 이름이 대응표에 있음"
 
     stops["위치key"] = stops.index
-    stops.loc[linked_key.index, "위치key"] = linked_key
+    stops.loc[guess.index, "위치key"] = guess
     stops = stops.join(place, on="위치key")
 
-    stops["연결방법"] = np.where(stops.index.isin(linked.index), "대응표", "이름 일치")
+    by_mapping = stops.index.isin(guess.index) | stops.index.isin(sure)
+    stops["연결방법"] = np.where(by_mapping, "대응표", "이름 일치")
     stops["연결수준"] = stops["위치수준"].fillna("미연결")
-    guessed = linked.index[linked["연결수준"] == "추정"]
-    stops.loc[stops.index.isin(guessed) & stops["위도"].notna(), "연결수준"] = "추정"
+    stops.loc[stops.index.isin(guess.index) & stops["위도"].notna(), "연결수준"] = "추정"
     stops.loc[stops["위도"].isna(), "연결방법"] = ""
 
     total = stops["총탑승인원"].sum()
