@@ -1,0 +1,6 @@
+# 용량이 큰 원본 데이터 (README의 링크에서 내려받기)
+data/station20261109.csv
+data/sgis_grid.zip
+
+.ipynb_checkpoints/
+__pycache__/
