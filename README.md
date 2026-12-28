@@ -1,5 +1,9 @@
 # 🚌 창원시 시내버스 탑승인원 분석
 
+> - **수요가 몰리는 곳**: 상위 20개 노선이 탑승의 56%, 상위 10% 정류장이 70%를 차지합니다. 총탑승 1위는 103번이지만, 운행 1회당 탑승은 105번이 가장 많습니다.
+> - **정류장 수요 모델**: 인구·일자리 등 주변 환경으로 정류장별 탑승인원을 추정해, 공간 교차검증에서 로그 기준 R² 0.55를 얻었습니다.
+> - **확인한 한계**: 인구가 많은 곳끼리는 어느 정류장이 붐비는지 잘 맞히지 못해, 정류장별 노선 정보가 더 필요합니다.
+
 | 노트북 | 내용 | 실행 |
 |---|---|---|
 | [changwon_bus_analysis.ipynb](changwon_bus_analysis.ipynb) | 노선·시간대·정류장 분석 | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jinho1017-eng/changwon-bus-analysis/blob/main/changwon_bus_analysis.ipynb) |
@@ -164,6 +168,7 @@ KMeans 군집분석도 검토했지만 실루엣 점수가 최대 0.22로 낮아
 - 수요는 **오전 07\~08시와 오후 16\~17시**에 몰리지만, 낮 시간 비중이 높은 노선도 17개 있습니다. 배차를 검토할 때 노선 유형을 함께 볼 필요가 있습니다.
 - 수요가 **일부 노선과 정류장에 집중**되어 있습니다. 창원\~마산간선은 운행횟수를 고려해도 1회당 탑승이 가장 많습니다.
 - **창원역과 중리삼거리**는 환승 의존도가 높아, 환승 편의를 개선할 때 우선 살펴볼 만한 곳입니다.
+- 정류장별 탑승 차이는 **주변 인구와 일자리 등으로 어느 정도 설명**됩니다 (로그 기준 R² 0.55, 중첩 교차검증 0.53). 다만 인구가 많은 곳끼리의 차이는 잘 설명하지 못해, 주변 환경만으로 정류장 수요를 판단하기는 어렵습니다.
 
 <br>
 
@@ -183,12 +188,17 @@ KMeans 군집분석도 검토했지만 실루엣 점수가 최대 0.22로 낮아
 **노트북만 실행하기**
 
 1. 맨 위 표에서 원하는 노트북의 **Open In Colab** 버튼을 누릅니다.
-2. **런타임 → 모두 실행**을 누릅니다. 데이터 파일은 이 저장소에서 자동으로 내려받습니다.
+2. **런타임 → 모두 실행**을 누릅니다. 데이터 파일은 이 저장소에서 자동으로 내려받습니다. 모델 노트북은 계산이 많아 몇 분 걸릴 수 있습니다.
+
+**내 컴퓨터에서 실행하기** (Python 3.12)
+
+1. `pip install -r requirements.txt`
+2. `jupyter notebook`을 실행해 노트북을 엽니다.
 
 **모델 입력 데이터까지 다시 만들기**
 
 1. 아래 원본 파일을 내려받아 `data` 폴더에 넣습니다. 용량이 커서 저장소에는 포함하지 않았습니다.
    - [국토교통부 전국 버스정류장 위치정보](https://www.data.go.kr/data/15067528/fileData.do) → `station20261109.csv`
    - [국가데이터처 SGIS 격자 통계 및 경계](https://www.data.go.kr/data/15141768/fileData.do) → `sgis_grid.zip`으로 이름 변경
-2. `pip install pandas openpyxl pyproj`
+2. `pip install -r requirements.txt`
 3. `python match_stations.py` → `python build_features.py`
