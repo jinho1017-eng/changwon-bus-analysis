@@ -42,7 +42,25 @@ NAME_FLAGS = {
     "이름_시장상가": "시장|상가|마트|백화점|아울렛",
     "이름_병원": "병원|의료원",
     "이름_마을": "마을|부락",
+    "이름_역": r"역(?:$|[.\(])|역[0-9]",
+    "이름_관공서": "시청|구청|주민센터|행정복지|우체국|보건소",
+    "이름_교차로": "삼거리|사거리|오거리|광장|로터리",
+    "이름_입구": "입구",
 }
+
+# 이름으로 찾은 주요 시설 앞 정류장. 가장 가까운 곳까지의 거리를 입력으로 쓴다
+FACILITIES = {
+    "역": "(?:마산|창원|창원중앙|진해|중리|함안)역",
+    "터미널": "터미널",
+    "대학": "대학교|경남대|창원대|마산대|폴리텍",
+    "병원": "병원|의료원",
+    "시장": "시장",
+    "백화점마트": "백화점|마트|아울렛",
+    "고등학교": "고등학교|여고|고교",
+}
+
+# 격자 값을 거리로 가중할 때의 폭(m). 가까운 격자일수록 크게 반영한다
+KERNEL_WIDTHS = {"500m": 500, "1km": 1000}
 
 
 def cell_code(col, row):
@@ -111,6 +129,18 @@ def main():
     stops["정류장수_500m"] = (to_changwon <= 500).sum(axis=1)
     stops["정류장수_1km"] = (to_changwon <= 1000).sum(axis=1)
     stops["같은이름_정류장수"] = stops["위치정류장수"].astype(int)
+    stops["정류장수_200m"] = (to_changwon <= 200).sum(axis=1)
+    stops["정류장수_2km"] = (to_changwon <= 2000).sum(axis=1)
+
+    # 다른 시·군 버스나 시외버스도 서는 곳인지
+    to_outside = distances(~is_changwon)
+    stops["타지역_정류장수_150m"] = (to_outside <= 150).sum(axis=1)
+    stops["타지역_최단거리"] = to_outside.min(axis=1).round(0)
+
+    location_name = location["정류장명"].fillna("")
+    for name, pattern in FACILITIES.items():
+        is_facility = is_changwon & location_name.str.contains(pattern).values
+        stops[f"시설거리_{name}"] = (distances(is_facility).min(axis=1) / 1000).round(3)
 
     for name, (lat, lon) in CENTERS.items():
         cx, cy = TO_XY.transform(lon, lat)
@@ -119,13 +149,24 @@ def main():
 
     col, row = (x // 1000).astype(int), (y // 1000).astype(int)
     around = [(i, j) for i in (-1, 0, 1) for j in (-1, 0, 1)]
-    codes = {cell_code(c + i, r + j) for c, r in zip(col, row) for i, j in around}
+    nearby = [(i, j) for i in range(-3, 4) for j in range(-3, 4)]
+    codes = {cell_code(c + i, r + j) for c, r in zip(col, row) for i, j in nearby}
     grid = read_grid(codes)
     own = grid.loc[[cell_code(c, r) for c, r in zip(col, row)]].reset_index(drop=True)
     wide = sum(grid.loc[[cell_code(c + i, r + j) for c, r in zip(col, row)]].reset_index(drop=True) for i, j in around)
     for name in GRID_ITEMS:
         stops[f"{name}_1km"] = own[name].astype(int)
         stops[f"{name}_3km"] = wide[name].astype(int)
+
+    # 1km 격자는 경계에서 값이 갑자기 바뀌므로, 격자 중심까지의 거리로 가중한 값도 만든다
+    for label, width in KERNEL_WIDTHS.items():
+        weighted = 0
+        for i, j in nearby:
+            gap = np.hypot((col + i) * 1000 + 500 - x, (row + j) * 1000 + 500 - y)
+            cells = grid.loc[[cell_code(c + i, r + j) for c, r in zip(col, row)]].reset_index(drop=True)
+            weighted = weighted + cells.mul(np.exp(-gap ** 2 / (2 * width ** 2)), axis=0)
+        for name in GRID_ITEMS:
+            stops[f"{name}_{label}가중"] = weighted[name].round(1)
 
     for name, pattern in NAME_FLAGS.items():
         stops[name] = stops["정류장명"].str.contains(pattern).astype(int)
